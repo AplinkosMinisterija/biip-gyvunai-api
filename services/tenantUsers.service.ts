@@ -133,6 +133,8 @@ export type TenantUser<
     },
     defaultScopes: [...COMMON_DEFAULT_SCOPES],
     defaultPopulate: ['user'],
+    // Narystė visada turi įmonę: be profilio naudotojas mato savo narystes (žr. ProfileMixin).
+    personalAccessToTenantRows: true,
   },
 
   // TODO: list action - hooksu apriboti tik useriui priklausancius
