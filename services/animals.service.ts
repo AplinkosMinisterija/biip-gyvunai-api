@@ -338,18 +338,25 @@ export default class AnimalsService extends moleculer.Service {
     const permit = existingSpecies.permit;
     const permitUsers: number[] = permit?.users ?? [];
 
+    // Leidimo rūšies savininkas — leidimo turėtojas; rūšies be leidimo — jos savininkas.
+    const ownerTenant = permit ? permit.tenant : existingSpecies.tenant;
+    const ownerUsers = permit ? permitUsers : [existingSpecies.user];
+
     ctx.params.speciesClassifier = existingSpecies.speciesClassifier;
     ctx.params.permit = permit?.id;
-    ctx.params.user = permitUsers.find((u) => u === userId);
-    ctx.params.tenant = permit?.tenant;
+    // Gyvūnas paveldi savininką: įmonės — tik įmonę, asmeninis — naudotoją. Be to rūšies be
+    // leidimo gyvūnas liktų be savininko ir laikytojui nematomas.
+    ctx.params.tenant = ownerTenant;
+    ctx.params.user = ownerTenant ? undefined : ownerUsers.find((u) => u === userId);
 
     if (!isAdmin(ctx)) {
-      // Leidimo rūšies savininkas — leidimo turėtojas; rūšies be leidimo — jos kūrėjas.
-      const ownerTenant = permit ? permit.tenant : existingSpecies.tenant;
-      const ownerUsers = permit ? permitUsers : [existingSpecies.user];
       const isTenantOwner = !!profile && Number(ownerTenant) === Number(profile);
-      const isUserOwner = !profile && ownerUsers.includes(userId);
-      if (!isTenantOwner && !isUserOwner) {
+      // Įmonei priklausanti rūšis ar leidimas tvarkomi tik su jos profiliu.
+      const isUserOwner = !profile && !ownerTenant && ownerUsers.includes(userId);
+      // Gyvūno įrašai rašomi pagal rūšies savininką (žr. records.beforeCreate), todėl ir rūšis
+      // turi būti kviečiančiojo — kitaip gyvūnas būtų sukurtas, o jo gimimo įrašas atmestas.
+      const ownsSpecies = this.isOwnedByCaller(ctx.meta, existingSpecies);
+      if (!(isTenantOwner || isUserOwner) || !ownsSpecies) {
         throw new moleculer.Errors.MoleculerClientError('Invalid permit', 422, 'INVALID_PERMIT');
       }
     }

@@ -386,11 +386,10 @@ export default class FosteredAnimalsService extends moleculer.Service {
         (role) => role === ctx.meta.authUser.type,
       )
     ) {
-      if (profile) {
-        ctx.params.tenant = profile;
-      } else {
-        ctx.params.user = userId;
-      }
+      // Savininką nustato serveris: su profiliu — įmonė, be jo — pats naudotojas. Kliento
+      // atsiųsti `tenant` ar `user` neimami, kitaip gyvūną būtų galima įrašyti svetimai įmonei.
+      ctx.params.tenant = profile || undefined;
+      ctx.params.user = profile ? undefined : userId;
     }
     return ctx;
   }
