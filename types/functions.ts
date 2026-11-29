@@ -120,6 +120,13 @@ export const handleFormatResponse = ({
 export const isAdmin = (ctx: any) =>
   [AuthUserRole.ADMIN, AuthUserRole.SUPER_ADMIN].some((role) => role === ctx?.meta?.authUser?.type);
 
+// Lauko `get`: reikšmę gauna tik administratorius, visiems kitiems (ir kvietimams be naudotojo)
+// lauko atsakyme nėra. Toks laukas turi būti ir `ADMIN_ONLY_FIELDS`
+// (modules/sanitizeClientParams.ts), kad ne administratorius jo negalėtų nei įrašyti, nei
+// naudoti filtruodamas, ieškodamas ar rikiuodamas.
+export const adminOnlyFieldValue = ({ ctx, value }: { ctx?: unknown; value?: unknown }) =>
+  isAdmin(ctx) ? value : undefined;
+
 export const formatDateTo = (date: Date | string) => {
   const formattedDate = moment.utc(date).tz('Europe/Vilnius');
   return formattedDate.endOf('day').toDate();

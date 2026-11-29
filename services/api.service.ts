@@ -3,7 +3,7 @@
 import moleculer, { Context } from 'moleculer';
 import { Action, Method, Service } from 'moleculer-decorators';
 import ApiGateway from 'moleculer-web';
-import { stripClientRaw } from '../modules/sanitizeClientParams';
+import { omitAdminOnlyFields, stripClientRaw } from '../modules/sanitizeClientParams';
 import { RequestMessage, RestrictionType, isAdmin, throwNoRightsError } from '../types';
 import { Tenant } from './tenants.service';
 import { User } from './users.service';
@@ -200,9 +200,13 @@ export default class ApiService extends moleculer.Service {
     const restrictionType = this.getRestrictionType(req);
 
     // `scope` iš užklausos išjungia numatytąjį `notDeleted` filtrą — panaikintus įrašus
-    // per API mato tik administratoriai.
+    // per API mato tik administratoriai. Laukų, kuriuos mato ir pildo tik administratoriai
+    // (pvz. leidimo turėtojo el. paštas), kitas naudotojas negali nei įrašyti, nei pagal juos
+    // filtruoti, ieškoti ar rikiuoti. Tai daroma čia, o ne `onBeforeCall`, nes šis kviečiamas
+    // dar prieš nustatant naudotoją.
     if (!isAdmin(ctx)) {
       delete req.$params.scope;
+      req.$params = omitAdminOnlyFields(req.$params);
     }
 
     if (restrictionType === RestrictionType.PUBLIC) {
