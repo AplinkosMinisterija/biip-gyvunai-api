@@ -53,6 +53,10 @@ export default {
 
     // Užklausos sąlyga, ribojanti įrašus iki naudotojo (ar jo profilio) nuosavybės.
     // `null` — apribojimo nėra: administratorius arba vidinis kvietimas be naudotojo konteksto.
+    //
+    // Su įmonės profiliu pasiekiami tik tos įmonės įrašai. Be profilio (asmeniškai) — tik
+    // asmeniniai: įmonės vardu sukurtas įrašas turi ir jį sukūrusį naudotoją, bet priklauso
+    // įmonei, todėl be jos profilio nepasiekiamas (ir darbuotojui iš įmonės išėjus).
     buildAccessQuery(meta: UserAuthMeta | undefined, useRawUsers = false): AccessQuery | null {
       if (!meta || isAdminMeta(meta)) return null;
 
@@ -80,10 +84,29 @@ export default {
           };
         }
 
-        return { user: userId };
+        // Narystės eilutės (`settings.personalAccessToTenantRows`) įmonę turi visada.
+        return this.settings?.personalAccessToTenantRows
+          ? { user: userId }
+          : { user: userId, tenant: { $exists: false } };
       }
 
       return null;
+    },
+
+    // Ar objektas (pagal jo `tenant` ir `user`) priklauso kviečiančiajam tuo profiliu, kuriuo
+    // jis dirba — ta pati taisyklė kaip `buildAccessQuery`, skirta kūrimo veiksmams, kurie
+    // objektą randa patys.
+    isOwnedByCaller(
+      meta: UserAuthMeta | undefined,
+      owner: { tenant?: unknown; user?: unknown },
+    ): boolean {
+      if (isAdminMeta(meta)) return true;
+
+      const profile = meta?.profile;
+      if (profile) return !!owner.tenant && Number(owner.tenant) === Number(profile);
+
+      const userId = Number(meta?.user?.id);
+      return !owner.tenant && !!userId && Number(owner.user) === userId;
     },
 
     applyAccessFilter(ctx: Context<any, UserAuthMeta>, useRawUsers = false) {

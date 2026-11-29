@@ -30,7 +30,7 @@ import {
   isAdmin,
 } from '../types';
 import { Animal } from './animals.service';
-import { AuthUserRole, UserAuthMeta } from './api.service';
+import { UserAuthMeta } from './api.service';
 import { DocumentTypeClassifier } from './documentTypeClassifiers.service';
 import { FosteredAnimal } from './fosteredAnimals.service';
 import { MarkingTypeClassifier } from './markingTypeClassifiers.service';
@@ -834,20 +834,11 @@ export default class RecordsService extends moleculer.Service {
       delete ctx.params.permit;
     }
 
-    if (
-      ![AuthUserRole.ADMIN, AuthUserRole.SUPER_ADMIN].some(
-        (role) => role === ctx.meta.authUser.type,
-      )
-    ) {
-      const profile = ctx.meta.profile;
-      const userId = ctx.meta.user.id;
-      const isTenantRecord = !!profile && !!entityTenant && entityTenant == profile;
-      const isUserRecord = !!userId && !!entityUser && entityUser == userId;
-      if (!isTenantRecord && !isUserRecord) {
-        throw new ApiGateway.Errors.UnAuthorizedError('NO_RIGHTS', {
-          error: 'Unauthorized',
-        });
-      }
+    // Įmonės objektui įrašas rašomas tik su jos profiliu, asmeniniam — tik be profilio.
+    if (!this.isOwnedByCaller(ctx.meta, { tenant: entityTenant, user: entityUser })) {
+      throw new ApiGateway.Errors.UnAuthorizedError('NO_RIGHTS', {
+        error: 'Unauthorized',
+      });
     }
 
     // Visa, kas priklauso nuo gyvūno ar rūšies būsenos, tikrinama tik po nuosavybės: pašalinis

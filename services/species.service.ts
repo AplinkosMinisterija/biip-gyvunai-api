@@ -377,7 +377,9 @@ export default class SpeciesService extends moleculer.Service {
       }
       if (!isAdmin(ctx)) {
         const isTenantPermit = !!profile && Number(existingPermit.tenant) === Number(profile);
-        const isUserPermit = !profile && (existingPermit.users ?? []).includes(userId);
+        // Įmonei priklausantis leidimas tvarkomas tik su jos profiliu.
+        const isUserPermit =
+          !profile && !existingPermit.tenant && (existingPermit.users ?? []).includes(userId);
         if (!isTenantPermit && !isUserPermit) {
           throw new moleculer.Errors.MoleculerClientError('Invalid permit', 422, 'INVALID_PERMIT');
         }

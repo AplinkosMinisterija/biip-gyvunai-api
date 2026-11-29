@@ -59,7 +59,7 @@ describe('profile.mixin beforeSelect sort handling', () => {
     );
 
     expect(ctx.params.sort).toEqual(['permitNumber']);
-    expect(ctx.params.query).toEqual({ $and: [{ user: 5 }] });
+    expect(ctx.params.query).toEqual({ $and: [{ user: 5, tenant: { $exists: false } }] });
   });
 
   it('drops sort keys that are not real table columns', () => {
@@ -158,7 +158,7 @@ describe('profile.mixin beforeMutate ownership', () => {
 
     expect(service.resolveEntities).toHaveBeenCalledWith(
       expect.anything(),
-      { id: 7, query: { user: 5 } },
+      { id: 7, query: { user: 5, tenant: { $exists: false } } },
       { throwIfNotExist: true },
     );
   });
@@ -235,5 +235,59 @@ describe('profile.mixin beforeMutate frozen fields', () => {
     } as any);
 
     expect(ctx.params).toEqual({ id: 7, species: 99, tenant: 1 });
+  });
+});
+
+describe('profile.mixin ownership by profile', () => {
+  const user = { authUser: { type: AuthUserRole.USER }, user: { id: 5 } };
+  const member = { ...user, profile: 3 };
+  const admin = { authUser: { type: AuthUserRole.ADMIN }, user: { id: 1 } };
+
+  it('without a profile reaches only rows that belong to no company', () => {
+    const service = createService();
+
+    expect(service.buildAccessQuery(user as any)).toEqual({
+      user: 5,
+      tenant: { $exists: false },
+    });
+  });
+
+  it('with a profile reaches the rows of that company', () => {
+    const service = createService();
+
+    expect(service.buildAccessQuery(member as any)).toEqual({ tenant: 3 });
+  });
+
+  it('keeps membership rows reachable without a profile', () => {
+    const service = createService();
+    (service.settings as any).personalAccessToTenantRows = true;
+
+    expect(service.buildAccessQuery(user as any)).toEqual({ user: 5 });
+  });
+
+  it.each([
+    ['a personal row of the user', user, { tenant: null, user: 5 }, true],
+    ['a personal row of another user', user, { tenant: null, user: 6 }, false],
+    ['a company row the user created', user, { tenant: 3, user: 5 }, false],
+    ['a row without an owner', user, { tenant: null, user: null }, false],
+    ['a row of the company', member, { tenant: 3, user: 9 }, true],
+    ['a row of another company', member, { tenant: 4, user: 5 }, false],
+    ['a personal row of the member', member, { tenant: null, user: 5 }, false],
+    ['any row, for an administrator', admin, { tenant: 4, user: 9 }, true],
+  ])('isOwnedByCaller: %s', (_name, meta, owner, expected) => {
+    const service = createService();
+
+    expect(service.isOwnedByCaller(meta as any, owner)).toBe(expected);
+  });
+
+  it('isOwnedByCaller refuses a caller without a user', () => {
+    const service = createService();
+
+    expect(
+      service.isOwnedByCaller({ authUser: { type: AuthUserRole.USER } } as any, {
+        tenant: null,
+        user: undefined,
+      }),
+    ).toBe(false);
   });
 });
