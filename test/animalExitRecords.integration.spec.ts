@@ -1,6 +1,7 @@
 'use strict';
 
 import { ServiceBroker } from 'moleculer';
+import * as databaseErrors from '../modules/databaseErrors';
 import {
   activeClassifierIds,
   createPermitFixture,
@@ -132,6 +133,37 @@ describe('transfer and release of an individually kept animal (integration)', ()
         type: 'ANIMAL_ALREADY_LEFT',
       });
       expect(await knex('records').where({ animalId: animals[0] })).toHaveLength(1);
+      expect(await amountOf(species)).toBe(1);
+    });
+  });
+
+  // Patikra prieš įrašant mato tik jau įrašytus įrašus, todėl du vienu metu išsiųsti išėjimo
+  // įrašai ją praeina abu — antrąjį sustabdo unikalus indeksas duomenų bazėje.
+  describe.each([
+    ['SALE', 'SALE'],
+    ['DEATH', 'TRANSFER'],
+    ['RELEASE', 'SALE'],
+  ] as const)('a %s and a %s record sent at the same moment', (first, second) => {
+    it('are not both recorded', async () => {
+      const { species, animals } = await speciesWithAnimals(2);
+      const [gone] = animals;
+      const indexViolation = jest.spyOn(databaseErrors, 'isUniqueViolation');
+
+      const results = await Promise.allSettled([
+        newRecord({ type: first, animal: gone, species }),
+        newRecord({ type: second, animal: gone, species }),
+      ]);
+
+      const refusals = results.flatMap((result) =>
+        result.status === 'rejected' ? [result.reason] : [],
+      );
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toMatchObject({ code: 422, type: 'ANIMAL_ALREADY_LEFT' });
+      // Antrąjį įrašą turi būti sustabdęs indeksas, ne patikra prieš įrašant: kitaip šis testas
+      // lenktynių nebetikrintų.
+      expect(indexViolation.mock.results.map(({ value }) => value)).toEqual([true]);
+      indexViolation.mockRestore();
+      expect(await knex('records').where({ animalId: gone })).toHaveLength(1);
       expect(await amountOf(species)).toBe(1);
     });
   });
