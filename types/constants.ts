@@ -228,3 +228,7 @@ export enum RecordType {
   CERTIFICATE_NO = 'CERTIFICATE_NO',
   OTHER = 'OTHER',
 }
+
+// Dalinis unikalus indeksas: gyvūnas turi ne daugiau kaip vieną galiojantį išėjimo įrašą
+// (migracija 20261129120000_uniqueAnimalExitRecord).
+export const ANIMAL_EXIT_UNIQUE_INDEX = 'records_animal_exit_unique';

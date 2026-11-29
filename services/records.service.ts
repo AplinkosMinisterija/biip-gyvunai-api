@@ -8,6 +8,7 @@ import ApiGateway from 'moleculer-web';
 import DbConnection from '../mixins/database.mixin';
 import ProfileMixin from '../mixins/profile.mixin';
 import { scopeCondition } from '../modules/clientQuery';
+import { isUniqueViolation } from '../modules/databaseErrors';
 import { latestRecordByDate } from '../modules/latestRecord';
 import { isPermitRevoked, throwPermitRevokedError } from '../modules/permitStatus';
 import { RECORD_DATE_FIELDS, RecordEditableField, diffRecord } from '../modules/recordChanges';
@@ -19,6 +20,7 @@ import {
   calculateGroupAmount,
 } from '../modules/speciesAmount';
 import {
+  ANIMAL_EXIT_UNIQUE_INDEX,
   COMMON_DEFAULT_SCOPES,
   COMMON_FIELDS,
   COMMON_SCOPES,
@@ -72,6 +74,13 @@ const recordPropertyNames: { [key: string]: string } = {
 
 // Gyvūno laukai su įrašais, kuriais jis išėjo iš leidimo.
 const EXIT_RECORD_FIELDS = OUTGOING_RECORD_TYPES.map((type) => recordPropertyNames[type]);
+
+const animalAlreadyLeftError = () =>
+  new moleculer.Errors.MoleculerClientError(
+    'The animal has already left the permit',
+    422,
+    'ANIMAL_ALREADY_LEFT',
+  );
 
 interface Fields extends CommonFields {
   id: number;
@@ -414,13 +423,22 @@ export default class RecordsService extends moleculer.Service {
       lateReason: 'string|optional',
     },
   })
-  async newRecord(ctx: Context<any>) {
+  async newRecord(ctx: Context<{ type: RecordType; animal?: number; gender?: Gender }>) {
     const params = ctx.params;
-    if (params?.type === RecordType.GENDER_CONFIRMATION) {
-      await ctx.call('animals.update', { id: params?.animal, gender: params.gender });
+    if (params.type === RecordType.GENDER_CONFIRMATION) {
+      await ctx.call('animals.update', { id: params.animal, gender: params.gender });
     }
 
-    return ctx.call('records.create', params);
+    try {
+      return await ctx.call('records.create', params);
+    } catch (error) {
+      // Patikra prieš įrašant (`validateRecordTarget`) mato tik jau įrašytus įrašus: du vienu
+      // metu išsiųsti išėjimo įrašai ją praeina abu, antrąjį sustabdo unikalus indeksas.
+      if (isUniqueViolation(error, ANIMAL_EXIT_UNIQUE_INDEX)) {
+        throw animalAlreadyLeftError();
+      }
+      throw error;
+    }
   }
 
   // AAD sprendimas (#85, 33 kl. a): įrašų niekas netrina — laikytojas ir AAD įrašą anuliuoja
@@ -957,11 +975,7 @@ export default class RecordsService extends moleculer.Service {
       OUTGOING_RECORD_TYPES.includes(params.type) &&
       EXIT_RECORD_FIELDS.some((field) => animal[field])
     ) {
-      throw new moleculer.Errors.MoleculerClientError(
-        'The animal has already left the permit',
-        422,
-        'ANIMAL_ALREADY_LEFT',
-      );
+      throw animalAlreadyLeftError();
     }
 
     // Gimimo ir įsigijimo įrašų gyvūnas taip pat turi tik po vieną.
