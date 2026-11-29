@@ -14,6 +14,7 @@ const REAL_SERVICES = [
   'permits',
   'permits.species',
   'permits.histories',
+  'permits.joins',
   'speciesClassifiers',
   'markingTypeClassifiers',
   'documentTypeClassifiers',
@@ -29,6 +30,8 @@ const REAL_SERVICES = [
 ];
 
 const DOMAIN_TABLES = [
+  'permit_join_requests',
+  'permit_join_failures',
   'record_histories',
   'records',
   'animals',
@@ -39,6 +42,28 @@ const DOMAIN_TABLES = [
 ];
 
 export const knex = Knex(knexConfig);
+
+type JoinCodeMail = {
+  email: string;
+  code: string;
+  permitNumber: string;
+  requestedBy: string;
+  validMinutes: number;
+};
+type JoinNoticeMail = {
+  permitId: number;
+  permitNumber: string;
+  municipalityId?: number;
+  joinedBy: string;
+};
+
+// Laiškai, kuriuos servisai „išsiuntė“ testo metu (tikras mail servisas pakeistas stub'u).
+export const mailbox = {
+  codes: [] as JoinCodeMail[],
+  notices: [] as JoinNoticeMail[],
+  failNextCode: false,
+  failNextNotice: false,
+};
 
 export const createTestBroker = async (): Promise<ServiceBroker> => {
   const broker = new ServiceBroker({
@@ -55,7 +80,36 @@ export const createTestBroker = async (): Promise<ServiceBroker> => {
 
   const internal = <T>(handler: () => T): ActionSchema => ({ visibility: 'public', handler });
   broker.createService({ name: 'auth', actions: { getSeedData: internal(() => []) } });
-  broker.createService({ name: 'mail', actions: { sendRecordEmail: internal(() => true) } });
+  broker.createService({
+    name: 'mail',
+    actions: {
+      sendRecordEmail: internal(() => true),
+      sendPermitJoinCode: {
+        visibility: 'public',
+        handler: (ctx) => {
+          if (mailbox.failNextCode) {
+            mailbox.failNextCode = false;
+            // Kaip laiškų tarnyba: kliento klaidos kodas ir adresas klaidos tekste.
+            throw Object.assign(
+              new Error(`Found inactive addresses: ${(ctx.params as JoinCodeMail).email}`),
+              { name: 'InactiveRecipientsError', code: 406 },
+            );
+          }
+          mailbox.codes.push(ctx.params as JoinCodeMail);
+        },
+      },
+      sendPermitJoinedEmail: {
+        visibility: 'public',
+        handler: (ctx) => {
+          if (mailbox.failNextNotice) {
+            mailbox.failNextNotice = false;
+            throw new Error('Mail service is down');
+          }
+          mailbox.notices.push(ctx.params as JoinNoticeMail);
+        },
+      },
+    },
+  });
   broker.createService({ name: 'minio', actions: { uploadFile: internal(() => ({})) } });
 
   await broker.start();

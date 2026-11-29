@@ -11,6 +11,8 @@ export const PermitHistoryTypes = {
   UPDATED: 'UPDATED',
   DELETED: 'DELETED',
   RESTORED: 'RESTORED',
+  // Turėtojas pats prisijungė prie leidimo kodu, gautu el. paštu (žr. permits.joins servisą).
+  JOINED: 'JOINED',
 };
 
 enum DeleteReasons {
