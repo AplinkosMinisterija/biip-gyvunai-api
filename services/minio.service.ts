@@ -20,6 +20,36 @@ import { UserAuthMeta } from './api.service';
 
 export const BUCKET_NAME = () => process.env.MINIO_BUCKET || 'gyvunai';
 
+// Aplankai, kurių failus saugykla atiduoda be prisijungimo (žr. bucket policy `started()`).
+export const PUBLIC_FOLDERS: ReadonlyArray<string> = ['records', 'permits', 'fosteredAnimals'];
+
+const INVALID_PATH_SEGMENTS = ['', '.', '..'];
+const LAST_CONTROL_CHARACTER = '\u001f';
+const DELETE_CHARACTER = '\u007f';
+const BACKSLASH = '\\';
+
+// `minio` klientas (7.1) valdymo simbolį į užklausos kelią užkoduoja vienu šešioliktainiu
+// skaitmeniu (`%2` vietoj `%02`), todėl saugykla gautų kitą vardą, nei čia patikrintas.
+// DEL ir atvirkštinis brūkšnys atmetami dėl atsargumo: failų varduose jie nereikalingi.
+const isUnsafeNameCharacter = (character: string) =>
+  character <= LAST_CONTROL_CHARACTER || character === DELETE_CHARACTER || character === BACKSLASH;
+
+// `minio.getFile` pasiekiamas be prisijungimo (`GET /minio/:bucket/:name+`, o dėl gateway
+// `mappingPolicy: 'all'` — ir `/minio/getFile`) ir skaito API saugyklos paskyros teisėmis,
+// todėl atiduoda tik tai, ką saugykla ir taip atiduoda viešai: savo bucket'o viešus aplankus.
+export function isPubliclyServedObject(bucket: string, nameSegments: string[]): boolean {
+  const objectName = nameSegments.join('/');
+  const [folder, ...fileSegments] = objectName.split('/');
+
+  return (
+    bucket === BUCKET_NAME() &&
+    PUBLIC_FOLDERS.includes(folder) &&
+    fileSegments.length > 0 &&
+    !fileSegments.some((segment) => INVALID_PATH_SEGMENTS.includes(segment)) &&
+    !Array.from(objectName).some(isUnsafeNameCharacter)
+  );
+}
+
 // moleculer-minio veiksmai (bucket'ų ir objektų valdymas) skirti tik vidiniams kvietimams:
 // API gateway (`mappingPolicy: 'all'`) kitaip juos atvertų bet kuriam prisijungusiam naudotojui.
 const MINIO_MIXIN_ACTIONS = [
@@ -184,6 +214,7 @@ export default class MinioService extends Moleculer.Service {
 
   @Action({
     params: {
+      bucket: 'string',
       name: {
         type: 'array',
         items: {
@@ -207,6 +238,10 @@ export default class MinioService extends Moleculer.Service {
     >,
   ) {
     const { bucket, name } = ctx.params;
+
+    if (!isPubliclyServedObject(bucket, name)) {
+      return throwNotFoundError('File not found.');
+    }
 
     try {
       const reader: NodeJS.ReadableStream = await ctx.call('minio.getObject', {
@@ -310,11 +345,7 @@ export default class MinioService extends Moleculer.Service {
                 AWS: ['*'],
               },
               Action: ['s3:GetObject'],
-              Resource: [
-                `arn:aws:s3:::${BUCKET_NAME()}/records/*`,
-                `arn:aws:s3:::${BUCKET_NAME()}/permits/*`,
-                `arn:aws:s3:::${BUCKET_NAME()}/fosteredAnimals/*`,
-              ],
+              Resource: PUBLIC_FOLDERS.map((folder) => `arn:aws:s3:::${BUCKET_NAME()}/${folder}/*`),
             },
           ],
         }),
