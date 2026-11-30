@@ -7,6 +7,7 @@ import PostgisMixin from 'moleculer-postgis';
 import DbConnection, { MaterializedView } from '../mixins/database.mixin';
 import ProfileMixin from '../mixins/profile.mixin';
 import { isSqlSafeJson, omitQueryFields, parseQuery, scopeCondition } from '../modules/clientQuery';
+import { isMailableEmail, normalizeEmail } from '../modules/email';
 import { PermitStatus, permitStatus } from '../modules/permitStatus';
 import {
   PermitIdentity,
@@ -27,7 +28,7 @@ import {
   EntityChangedParams,
   FieldHookCallback,
   PERMIT_FIELDS_EDITABLE_BY_HOLDER,
-  PERMIT_OWNERSHIP_FIELDS,
+  PERMIT_FIELDS_SET_BY_ADMIN,
   RestrictionType,
   Table,
   fieldValueForDeletedScope,
@@ -36,7 +37,13 @@ import {
   throwNotFoundError,
   throwValidationError,
 } from '../types';
-import { formatDateFrom, formatDateTo, handleFormatResponse, isAdmin } from '../types/functions';
+import {
+  adminOnlyFieldValue,
+  formatDateFrom,
+  formatDateTo,
+  handleFormatResponse,
+  isAdmin,
+} from '../types/functions';
 import { UserAuthMeta } from './api.service';
 import { FamilyClassifier } from './familyClassifiers.service';
 import { IssuerClassifier } from './issuerClassifiers.service';
@@ -120,8 +127,14 @@ export type Permit<
   F extends keyof (Fields & Populates) = keyof Fields,
 > = Table<Fields, Populates, P, F>;
 
-// Panaikinimo duomenys, kurių turėtojas nemato (žr. `includeRevokedForHolder`).
-const HOLDER_HIDDEN_FIELDS = ['deletedAt', 'deletedBy', 'relocationRequired'] as const;
+// Laukai, kurių turėtojas nemato, todėl pagal juos ir nefiltruoja (žr. `includeRevokedForHolder`):
+// panaikinimo duomenys ir AAD įvestas turėtojo el. paštas.
+const HOLDER_HIDDEN_FIELDS = [
+  'deletedAt',
+  'deletedBy',
+  'relocationRequired',
+  'holderEmail',
+] as const;
 
 const PERMIT_ACTION_PARAMS = {
   search: {
@@ -248,6 +261,14 @@ const PERMIT_ACTION_PAGINATION_PARAMS = {
       aviarySizeIndoor: 'string',
       aviarySizeOutdoor: 'string',
       aviaryHeight: 'string',
+      // AAD sprendimas (#85, 22 ir 31 kl.): turėtojo el. paštas, kuriuo siunčiamas prisijungimo
+      // prie leidimo kodas. Įveda ir mato tik AAD administratorius; žr. `ADMIN_ONLY_FIELDS`
+      // (modules/sanitizeClientParams.ts), `HOLDER_HIDDEN_FIELDS` ir `beforeCreate`.
+      holderEmail: {
+        type: 'string',
+        set: 'holderEmailToSave',
+        get: adminOnlyFieldValue,
+      },
       // Žymą nustato tik leidimo panaikinimas (žr. `markPermitDeleted`), klientas jos nekeičia.
       relocationRequired: {
         type: 'boolean',
@@ -752,7 +773,7 @@ export default class PermitsService extends moleculer.Service {
   includeRevokedForHolder(ctx: Context<any, UserAuthMeta>) {
     if (this.buildAccessQuery(ctx.meta, true)) {
       ctx.params.scope = ['-notDeleted', 'activeOrRelocationRequired'];
-      // Kas ir kada panaikino leidimą, turėtojas nemato, todėl pagal tai negali ir filtruoti.
+      // Ko turėtojas nemato, pagal tai negali ir filtruoti.
       ctx.params.query = omitQueryFields(parseQuery(ctx.params.query), HOLDER_HIDDEN_FIELDS);
       if (ctx.params.filter) {
         ctx.params.filter = omitQueryFields(parseQuery(ctx.params.filter), HOLDER_HIDDEN_FIELDS);
@@ -778,10 +799,23 @@ export default class PermitsService extends moleculer.Service {
     return 'Invalid municipality';
   }
 
+  // Tuščia reikšmė el. paštą išvalo. Netinkamas adresas atmetamas čia, o ne lauko `validate`:
+  // bibliotekos klaidoje būtų ir pati reikšmė — ji patektų į atsakymą ir į klaidų stebėjimo
+  // sistemą.
+  @Method
+  holderEmailToSave({ value }: FieldHookCallback) {
+    const email = normalizeEmail(value);
+    if (email === undefined || email === null || isMailableEmail(email)) return email;
+
+    throw new moleculer.Errors.ValidationError('Invalid holder email', 'VALIDATION_ERROR', {
+      field: 'holderEmail',
+    });
+  }
+
   @Method
   async beforeCreate(ctx: Context<any, UserAuthMeta>) {
     if (this.buildAccessQuery(ctx.meta, true)) {
-      for (const field of PERMIT_OWNERSHIP_FIELDS) delete ctx.params[field];
+      for (const field of PERMIT_FIELDS_SET_BY_ADMIN) delete ctx.params[field];
     }
 
     // AAD sprendimas (#85, 3 kl.): leidimo dokumentas privalomas kuriant; seni leidimai be

@@ -120,6 +120,12 @@ describe('sanitizeClientParams sort', () => {
     expect(sanitizeClientParams({ sort: nested })).toEqual({ sort: '["x"]' });
   });
 
+  it('drops a sort list item that was nothing but a raw mark', () => {
+    expect(sanitizeClientParams({ sort: ['&', '-name', ''] })).toEqual({
+      sort: ['-name', ''],
+    });
+  });
+
   it('keeps ordinary sort values unchanged', () => {
     expect(sanitizeClientParams({ sort: '-createdAt,name' })).toEqual({
       sort: '-createdAt,name',

@@ -166,6 +166,9 @@ export const PERMIT_FIELDS_EDITABLE_BY_HOLDER = [
 // Leidimo nuosavybės laukai: juos nustato tik administratorius.
 export const PERMIT_OWNERSHIP_FIELDS = ['tenant', 'users'] as const;
 
+// Laukai, kurių kurdamas leidimą nenurodo ne administratorius: nuosavybė ir turėtojo el. paštas.
+export const PERMIT_FIELDS_SET_BY_ADMIN = [...PERMIT_OWNERSHIP_FIELDS, 'holderEmail'] as const;
+
 export function throwNoRightsError(message?: string): Errors.MoleculerError {
   throw new Moleculer.Errors.MoleculerClientError(message || `No rights.`, 401, 'NO_RIGHTS');
 }
